@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Selection Engine | Minimal Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Noto+Sans+JP:wght@500;700&display=swap');
+
+        body {
+            background-color: #0f172a;
+            color: #f8fafc;
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .glass-card {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 1.5rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+
+        #bg-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+        }
+
+        .winner-anim {
+            animation: winner-glow 1s ease-out infinite alternate;
+        }
+
+        @keyframes winner-glow {
+            from {
+                text-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
+                transform: scale(1);
+            }
+            to {
+                text-shadow: 0 0 40px rgba(59, 130, 246, 0.8), 0 0 60px rgba(37, 99, 235, 0.4);
+                transform: scale(1.05);
+            }
+        }
+
+        .rolling {
+            filter: blur(4px);
+            opacity: 0.5;
+            transform: translateY(10px);
+            transition: all 0.05s linear;
+        }
+
+        .btn-action {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            box-shadow: 0 4px 15px rgba(37, 99, 235, 0.4);
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        .btn-action:hover:not(:disabled) {
+            transform: translateY(-2px) scale(1.02);
+            box-shadow: 0 8px 25px rgba(37, 99, 235, 0.5);
+        }
+    </style>
+</head>
+
+<body class="h-screen overflow-hidden flex flex-col p-6">
+    <!-- 背景Canvas -->
+    <canvas id="bg-canvas"></canvas>
+
+    <main class="max-w-5xl mx-auto w-full h-full flex flex-col gap-6 relative z-10">
+        <!-- ヘッダー -->
+        <header class="flex justify-between items-center border-b border-white/10 pb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 bg-blue-500 rounded-lg flex items-center justify-center shadow-lg shadow-blue-500/20">
+                    <i class="fas fa-bolt text-white text-xs"></i>
+                </div>
+                <h1 class="text-xl font-black tracking-tighter italic">SELECTION<span class="text-blue-500">.ENGINE</span></h1>
+            </div>
+            <div id="stats" class="text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em] flex gap-6">
+                <div class="flex flex-col items-end">
+                    <span class="text-slate-600">Selected</span>
+                    <span id="stats-selected" class="text-blue-400 text-lg">0</span>
+                </div>
+                <div class="flex flex-col items-end border-l border-white/10 pl-6">
+                    <span class="text-slate-600">In Pool</span>
+                    <span id="stats-remaining" class="text-slate-300 text-lg">0</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-8 flex-1 min-h-0">
+            <!-- サイド：入力 -->
+            <section class="md:col-span-4 flex flex-col gap-6 min-h-0">
+                <div class="glass-card p-6 flex flex-col flex-1 min-h-0">
+                    <div class="flex justify-between items-center mb-4">
+                        <label class="text-[11px] font-bold text-slate-400 uppercase tracking-widest flex items-center">
+                            <i class="fas fa-users-viewfinder mr-2 text-blue-500"></i> Personnel Pool
+                        </label>
+                        <span class="text-[9px] bg-white/5 px-2 py-1 rounded text-slate-500">UTF-8 Ready</span>
+                    </div>
+                    <textarea id="candidate-input"
+                        class="flex-1 w-full bg-black/20 rounded-xl p-4 text-sm text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all resize-none custom-scroll font-medium border border-white/5"
+                        placeholder="Enter names (new line separated)..."></textarea>
+                    <button id="update-list-btn"
+                        class="w-full mt-4 py-3 text-[10px] font-black text-slate-500 hover:text-blue-400 transition-all uppercase tracking-[0.3em] border-t border-white/5">
+                        <i class="fas fa-sync-alt mr-2"></i> Sync Engine Data
+                    </button>
+                </div>
+            </section>
+
+            <!-- メイン -->
+            <section class="md:col-span-8 flex flex-col gap-8 min-h-0">
+                <!-- ディスプレイ -->
+                <div class="glass-card flex-1 flex flex-col items-center justify-center p-12 relative overflow-hidden group">
+                    <div class="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-1000"></div>
+                    
+                    <div id="selection-display" class="text-6xl md:text-8xl font-black tracking-tighter text-white mb-4 z-10 transition-all duration-300">
+                        READY
+                    </div>
+                    <div id="selection-meta" class="text-[11px] font-bold text-blue-500/60 uppercase tracking-[0.4em] h-4 z-10">
+                        SYSTEM ONLINE
+                    </div>
+
+                    <div class="mt-12 w-full max-w-sm flex gap-3 z-10">
+                        <button id="draw-btn"
+                            class="btn-action flex-[2] py-5 rounded-xl font-black text-xs tracking-[0.2em] uppercase text-white disabled:opacity-30 disabled:grayscale">
+                            Initiate Selection
+                        </button>
+                        <button id="reset-all-btn"
+                            class="flex-1 px-5 bg-white/5 hover:bg-white/10 rounded-xl border border-white/5 transition-all text-slate-400 hover:text-white flex items-center justify-center">
+                            <i class="fas fa-power-off"></i>
+                        </button>
+                    </div>
+
+                    <div class="absolute bottom-0 left-0 w-full h-1.5 bg-white/5">
+                        <div id="progress-bar" class="h-full bg-gradient-to-r from-blue-600 to-blue-400 w-0 shadow-[0_0_15px_rgba(59,130,246,0.5)] transition-all duration-700"></div>
+                    </div>
+                </div>
+
+                <!-- 履歴 -->
+                <div class="glass-card h-1/4 p-6 flex flex-col min-h-0">
+                    <h3 class="text-[11px] font-bold text-slate-500 uppercase tracking-[0.3em] mb-4 flex items-center">
+                        <i class="fas fa-history mr-2 text-blue-500/50"></i> Extraction Log
+                    </h3>
+                    <div id="history-container" class="flex flex-wrap gap-3 overflow-y-auto custom-scroll">
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <footer class="pt-4 border-t border-white/5 text-[10px] text-slate-600 font-bold flex justify-between items-center tracking-widest">
+            <p>CRYPTO-GRAPHIC SELECTION UNIT v2.0</p>
+            <div class="flex gap-8 items-center">
+                <span class="flex items-center gap-2"><div class="w-1.5 h-1.5 rounded-full bg-green-500"></div> CORE ACTIVE</span>
+                <span class="opacity-50">LATENCY: 1.2ms</span>
+            </div>
+        </footer>
+    </main>
+
+    <script>
+        class EffectSystem {
+            constructor() {
+                this.canvas = document.getElementById('bg-canvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.particles = [];
+                this.speedMultiplier = 1;
+                this.resize();
+                window.addEventListener('resize', () => this.resize());
+                this.initParticles();
+                this.animate();
+            }
+
+            resize() {
+                this.canvas.width = window.innerWidth;
+                this.canvas.height = window.innerHeight;
+            }
+
+            initParticles() {
+                const count = 60;
+                for (let i = 0; i < count; i++) {
+                    this.particles.push({
+                        x: Math.random() * this.canvas.width,
+                        y: Math.random() * this.canvas.height,
+                        size: Math.random() * 2 + 1,
+                        vx: (Math.random() - 0.5) * 0.5,
+                        vy: (Math.random() - 0.5) * 0.5,
+                        opacity: Math.random() * 0.5 + 0.1
+                    });
+                }
+            }
+
+            setExcitement(level) {
+                gsap.to(this, {
+                    speedMultiplier: 1 + level * 10,
+                    duration: 1
+                });
+            }
+
+            animate() {
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                this.particles.forEach(p => {
+                    p.x += p.vx * this.speedMultiplier;
+                    p.y += p.vy * this.speedMultiplier;
+                    if (p.x < 0) p.x = this.canvas.width;
+                    if (p.x > this.canvas.width) p.x = 0;
+                    if (p.y < 0) p.y = this.canvas.height;
+                    if (p.y > this.canvas.height) p.y = 0;
+                    this.ctx.beginPath();
+                    this.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    this.ctx.fillStyle = `rgba(59, 130, 246, ${p.opacity})`;
+                    this.ctx.fill();
+                });
+                requestAnimationFrame(() => this.animate());
+            }
+
+            flash() {
+                const overlay = document.createElement('div');
+                overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:white;z-index:100;opacity:0;pointer-events:none;';
+                document.body.appendChild(overlay);
+                gsap.to(overlay, { opacity: 0.3, duration: 0.1, yoyo: true, repeat: 1, onComplete: () => overlay.remove() });
+            }
+        }
+
+        class SelectionEnginePro {
+            constructor(effects) {
+                this.effects = effects;
+                this.candidates = ["佐藤", "鈴木", "高橋", "田中", "伊藤", "渡辺", "山本", "中村", "小林"];
+                this.drawnList = [];
+                this.isRolling = false;
+                this.display = document.getElementById('selection-display');
+                this.meta = document.getElementById('selection-meta');
+                this.input = document.getElementById('candidate-input');
+                this.drawBtn = document.getElementById('draw-btn');
+                this.progressBar = document.getElementById('progress-bar');
+                this.historyContainer = document.getElementById('history-container');
+                this.statsSelected = document.getElementById('stats-selected');
+                this.statsRemaining = document.getElementById('stats-remaining');
+                this.init();
+            }
+
+            init() {
+                this.input.value = this.candidates.join('\n');
+                this.updateUI();
+                this.setupListeners();
+            }
+
+            setupListeners() {
+                this.drawBtn.addEventListener('click', () => this.draw());
+                document.getElementById('update-list-btn').addEventListener('click', () => this.updateCandidates());
+                document.getElementById('reset-all-btn').addEventListener('click', () => this.reset());
+                window.addEventListener('keydown', (e) => {
+                    if (e.code === 'Space' && !this.drawBtn.disabled && document.activeElement !== this.input) {
+                        e.preventDefault();
+                        this.draw();
+                    }
+                });
+            }
+
+            updateCandidates() {
+                const lines = this.input.value.split('\n').map(s => s.trim()).filter(s => s !== "");
+                if (lines.length > 0) {
+                    this.candidates = lines;
+                    this.reset();
+                }
+            }
+
+            getAvailablePool() {
+                let pool = this.candidates.filter(c => !this.drawnList.includes(c));
+                for (let i = pool.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [pool[i], pool[j]] = [pool[j], pool[i]];
+                }
+                return pool;
+            }
+
+            async draw() {
+                const pool = this.getAvailablePool();
+                if (pool.length === 0 || this.isRolling) return;
+                this.isRolling = true;
+                this.drawBtn.disabled = true;
+                this.display.classList.add('rolling');
+                this.display.classList.remove('winner-anim');
+                this.meta.textContent = 'ENGINE CALCULATING...';
+                this.effects.setExcitement(1);
+                let iterations = 0;
+                const maxIterations = 40;
+                const winner = pool[0];
+                const performRoll = async () => {
+                    return new Promise(resolve => {
+                        const roll = () => {
+                            iterations++;
+                            const randomIndex = Math.floor(Math.random() * this.candidates.length);
+                            this.display.textContent = this.candidates[randomIndex];
+                            if (iterations < maxIterations) {
+                                const delay = Math.pow(iterations / maxIterations, 2) * 200 + 40;
+                                setTimeout(roll, delay);
+                            } else { resolve(); }
+                        };
+                        roll();
+                    });
+                };
+                await performRoll();
+                this.drawnList.push(winner);
+                this.isRolling = false;
+                this.effects.setExcitement(0);
+                this.effects.flash();
+                this.display.classList.remove('rolling');
+                this.display.textContent = winner;
+                this.display.classList.add('winner-anim');
+                this.meta.textContent = 'SELECTION FINALIZED';
+                this.fireConfetti();
+                this.addHistory(winner);
+                this.updateUI();
+            }
+
+            fireConfetti() {
+                const count = 200;
+                const defaults = { origin: { y: 0.7 }, zIndex: 1000 };
+                function fire(particleRatio, opts) {
+                    confetti(Object.assign({}, defaults, opts, {
+                        particleCount: Math.floor(count * particleRatio)
+                    }));
+                }
+                fire(0.25, { spread: 26, startVelocity: 55, colors: ['#3b82f6'] });
+                fire(0.2, { spread: 60, colors: ['#ffffff'] });
+                fire(0.35, { spread: 100, decay: 0.91, scalar: 0.8 });
+                fire(0.1, { spread: 120, startVelocity: 25, decay: 0.92, scalar: 1.2 });
+                fire(0.1, { spread: 120, startVelocity: 45, colors: ['#2563eb'] });
+            }
+
+            updateUI() {
+                const total = this.candidates.length;
+                const current = this.drawnList.length;
+                this.progressBar.style.width = `${(current / total) * 100}%`;
+                this.statsSelected.textContent = current;
+                this.statsRemaining.textContent = total - current;
+                if (current === total && total > 0) {
+                    this.drawBtn.disabled = true;
+                    this.drawBtn.textContent = 'ENGINE DEPLETED';
+                } else {
+                    this.drawBtn.disabled = false;
+                    this.drawBtn.textContent = 'Initiate Selection';
+                }
+            }
+
+            addHistory(name) {
+                const el = document.createElement('div');
+                el.className = "history-item px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-[12px] font-bold text-slate-300 flex items-center gap-3 shadow-lg";
+                el.innerHTML = `
+                    <span class="w-5 h-5 bg-blue-500/20 text-blue-500 rounded flex items-center justify-center text-[10px]">${this.drawnList.length}</span>
+                    <span>${name}</span>
+                `;
+                this.historyContainer.prepend(el);
+            }
+
+            reset() {
+                this.drawnList = [];
+                this.display.classList.remove('winner-anim');
+                this.display.textContent = 'READY';
+                this.meta.textContent = 'SYSTEM ONLINE';
+                this.historyContainer.innerHTML = '';
+                this.updateUI();
+            }
+        }
+
+        if (typeof gsap === 'undefined') {
+            const script = document.createElement('script');
+            script.src = "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js";
+            script.onload = () => {
+                const effects = new EffectSystem();
+                new SelectionEnginePro(effects);
+            };
+            document.head.appendChild(script);
+        } else {
+            const effects = new EffectSystem();
+            new SelectionEnginePro(effects);
+        }
+    </script>
+</body>
+
+</html>
